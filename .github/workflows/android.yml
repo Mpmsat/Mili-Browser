@@ -52,54 +52,6 @@ jobs:
           test -f settings.gradle.kts -o -f settings.gradle
           test -f app/build.gradle.kts -o -f app/build.gradle
 
-      - name: Patch known Kotlin compile errors and package corrected source
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-
-          main = Path("app/src/main/java/com/milichrome/browser/MainActivity.kt")
-          text = main.read_text()
-          start = "    private fun addCommand() {"
-          end = "    private fun openMyJd()"
-          if text.count(start) == 1 and text.count(end) == 1:
-              left = text.index(start)
-              right = text.index(end, left)
-              text = text[:left] + text[right:]
-          elif start not in text:
-              raise SystemExit("Unused addCommand() is already absent; no source change needed.")
-          else:
-              raise SystemExit("Unexpected addCommand() structure; refusing an unsafe edit.")
-          main.write_text(text)
-
-          telegram = Path("app/src/main/java/com/milichrome/browser/feature/telegram/TelegramCenterActivity.kt")
-          telegram_text = telegram.read_text()
-          if telegram_text.count("override fun onDestroy()") != 1:
-              raise SystemExit("Telegram onDestroy structure differs from the inspected source; refusing to alter it.")
-          print("Corrected the confirmed editCommand callback mismatch; Telegram lifecycle code left unchanged.")
-          PY
-          if grep -q "private fun addCommand()" app/src/main/java/com/milichrome/browser/MainActivity.kt; then
-            echo "ERROR: unused addCommand() still exists"
-            exit 1
-          fi
-          grep -n "private fun showCommandSettings()" app/src/main/java/com/milichrome/browser/MainActivity.kt
-          grep -n "override fun onDestroy" app/src/main/java/com/milichrome/browser/feature/telegram/TelegramCenterActivity.kt
-
-      - name: Inspect Kotlin compile errors
-        shell: bash
-        run: |
-          echo '--- MainActivity around prior failing call ---'
-          nl -ba app/src/main/java/com/milichrome/browser/MainActivity.kt | sed -n '1825,1860p'
-          echo '--- Telegram onDestroy definitions ---'
-          grep -n -B 14 -A 22 'override fun onDestroy' app/src/main/java/com/milichrome/browser/feature/telegram/TelegramCenterActivity.kt || true
-
-      - name: Package complete corrected Android source
-        shell: bash
-        run: |
-          set -euo pipefail
-          zip -qr Mili-Browser-Source-Fixed.zip . -x './.git/*' './.gradle/*' './build/*' './app/build/*'
-
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
@@ -158,7 +110,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gradle --init-script /tmp/mili-repositories.init.gradle --refresh-dependencies --no-daemon :app:assembleDebug \
+          gradle --init-script /tmp/mili-repositories.init.gradle --no-daemon :app:assembleDebug \
             -PMILI_TDLIB_API_ID="${{ secrets.MILI_TDLIB_API_ID || '0' }}" \
             -PMILI_TDLIB_API_HASH="${{ secrets.MILI_TDLIB_API_HASH }}" \
             2>&1 | tee build.log
@@ -177,15 +129,6 @@ jobs:
             fi
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload corrected Android source ZIP
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Mili-Browser-Source-Fixed
-          path: Mili-Browser-Source-Fixed.zip
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Verify APK
         shell: bash
